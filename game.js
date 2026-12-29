@@ -246,10 +246,14 @@
     }
     simulation.level = levelNumber;
     simulation.exitRevealTimer = 0;
+    simulation.maxPulseCharges = levelNumber === 1 ? 6 : 4;
+    simulation.pulseCharges = simulation.maxPulseCharges;
+    simulation.emptyPulseFeedbackTimer = 0;
     currentMap = parseMap(grid, TILE_SIZE);
     resetPlayerToStart();
     loadHazardsForLevel(levelNumber);
     loadSwitchesForLevel(levelNumber);
+    loadCollectiblesForLevel(levelNumber);
     return currentMap;
   }
 
@@ -278,10 +282,40 @@
     lightRadius: LIGHT_CONFIG.maxRadius,
     lightFlicker: 1,
     pulseCooldown: 0,
+    pulseCharges: 6,
+    maxPulseCharges: 6,
+    emptyPulseFeedbackTimer: 0,
     exitRevealTimer: 0,
   };
 
   const soundPulses = [];
+  const collectibles = [];
+
+  const LEVEL_COLLECTIBLES = [
+    [
+      { col: 1, row: 15, type: 'battery' },
+      { col: 14, row: 5, type: 'flare' },
+    ],
+    [
+      { col: 1, row: 11, type: 'battery' },
+      { col: 23, row: 7, type: 'flare' },
+      { col: 13, row: 15, type: 'battery' },
+    ],
+  ];
+
+  function loadCollectiblesForLevel(levelNumber) {
+    collectibles.length = 0;
+    const defs = LEVEL_COLLECTIBLES[levelNumber - 1] || [];
+    for (const d of defs) {
+      collectibles.push({
+        x: (d.col + 0.5) * TILE_SIZE,
+        y: (d.row + 0.5) * TILE_SIZE,
+        radius: 8,
+        type: d.type,
+        collected: false,
+      });
+    }
+  }
 
   const PREVENT_SCROLL_KEYS = new Set([
     'ArrowUp',
@@ -518,6 +552,9 @@
     simulation.lightRadius = LIGHT_CONFIG.maxRadius;
     simulation.lightFlicker = 1;
     simulation.pulseCooldown = 0;
+    simulation.maxPulseCharges = 6;
+    simulation.pulseCharges = simulation.maxPulseCharges;
+    simulation.emptyPulseFeedbackTimer = 0;
     soundPulses.length = 0;
     clearInput();
     loadLevel(1);
@@ -664,6 +701,11 @@
   }
 
   function emitSoundPulse() {
+    if (simulation.pulseCharges <= 0) {
+      simulation.emptyPulseFeedbackTimer = 1.2;
+      return;
+    }
+    simulation.pulseCharges -= 1;
     soundPulses.push({
       x: player.x,
       y: player.y,
@@ -679,10 +721,15 @@
     if (simulation.pulseCooldown > 0) {
       simulation.pulseCooldown = Math.max(0, simulation.pulseCooldown - dt);
     }
+    if (simulation.emptyPulseFeedbackTimer > 0) {
+      simulation.emptyPulseFeedbackTimer = Math.max(0, simulation.emptyPulseFeedbackTimer - dt);
+    }
 
     if (input.actions.soundPulse) {
       input.actions.soundPulse = false;
-      if (simulation.pulseCooldown <= 0) {
+      if (simulation.pulseCharges <= 0) {
+        simulation.emptyPulseFeedbackTimer = 1.2;
+      } else if (simulation.pulseCooldown <= 0) {
         emitSoundPulse();
       }
     }
@@ -801,6 +848,27 @@
     }
   }
 
+  function updateCollectibles() {
+    for (const item of collectibles) {
+      if (item.collected) {
+        continue;
+      }
+      const dist = Math.hypot(player.x - item.x, player.y - item.y);
+      if (dist <= player.radius + item.radius) {
+        item.collected = true;
+        if (item.type === 'battery') {
+          simulation.lightEnergy = Math.min(LIGHT_CONFIG.maxEnergy, simulation.lightEnergy + 35);
+        } else if (item.type === 'flare') {
+          simulation.pulseCharges = Math.min(
+            simulation.maxPulseCharges,
+            simulation.pulseCharges + 2
+          );
+        }
+        playSwitchClick();
+      }
+    }
+  }
+
   function update(dt) {
     if (currentState !== GameState.PLAYING || simulation.paused) {
       return;
@@ -812,6 +880,7 @@
     updateLight(dt);
     updateSoundPulses(dt);
     updateSwitches();
+    updateCollectibles();
     updateHazards(dt);
     updateExitGate(dt);
   }
@@ -881,6 +950,20 @@
       ctx.fill();
       ctx.strokeStyle = '#14121b';
       ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // Draw rare collectibles (battery cells & acoustic flares)
+    for (const item of collectibles) {
+      if (item.collected) {
+        continue;
+      }
+      ctx.fillStyle = item.type === 'battery' ? '#e0b84c' : '#64b8ff';
+      ctx.beginPath();
+      ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#14121b';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
     }
 
@@ -1053,6 +1136,29 @@
       ctx.textAlign = 'right';
       ctx.textBaseline = 'top';
       ctx.fillText(audio.muted ? 'Sound: MUTED [M]' : 'Sound: ON [M]', canvas.width - 14, 12);
+
+      // Resource HUD (Light Battery & Sound Pulse Charges)
+      ctx.textAlign = 'left';
+      ctx.fillStyle = simulation.lightEnergy <= 0 ? '#e05252' : 'rgba(220, 215, 230, 0.85)';
+      ctx.fillText(
+        `Light: ${Math.ceil(simulation.lightEnergy)}%${simulation.lightEnergy <= 0 ? ' (DEPLETED)' : ''}`,
+        14,
+        12
+      );
+      ctx.fillStyle = simulation.pulseCharges <= 0 ? '#e05252' : 'rgba(140, 210, 255, 0.85)';
+      ctx.fillText(
+        `Pulses: ${simulation.pulseCharges}/${simulation.maxPulseCharges}${simulation.pulseCharges <= 0 ? ' (EMPTY)' : ''}`,
+        14,
+        30
+      );
+
+      if (simulation.emptyPulseFeedbackTimer > 0) {
+        const warnAlpha = Math.min(1, simulation.emptyPulseFeedbackTimer / 0.4);
+        ctx.fillStyle = `rgba(255, 90, 90, ${warnAlpha})`;
+        ctx.font = '600 14px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('NO PULSE CHARGES LEFT', canvas.width / 2, 24);
+      }
 
       // Subtle switch interaction prompt when player is in range
       for (const sw of switches) {
