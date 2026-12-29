@@ -164,10 +164,21 @@
 
   const VALID_STATES = new Set(Object.values(GameState));
 
+  const LIGHT_CONFIG = Object.freeze({
+    maxEnergy: 100,
+    drainRate: 2.2, // energy drained per second
+    minRadius: 30,
+    maxRadius: 135,
+    lowThreshold: 30,
+  });
+
   const simulation = {
     elapsedTime: 0,
     level: 1,
     paused: false,
+    lightEnergy: LIGHT_CONFIG.maxEnergy,
+    lightRadius: LIGHT_CONFIG.maxRadius,
+    lightFlicker: 1,
   };
 
   const PREVENT_SCROLL_KEYS = new Set([
@@ -231,6 +242,9 @@
     simulation.elapsedTime = 0;
     simulation.level = 1;
     simulation.paused = false;
+    simulation.lightEnergy = LIGHT_CONFIG.maxEnergy;
+    simulation.lightRadius = LIGHT_CONFIG.maxRadius;
+    simulation.lightFlicker = 1;
     clearInput();
     loadLevel(1);
   }
@@ -354,6 +368,24 @@
     resolveWallCollisions('y');
   }
 
+  function updateLight(dt) {
+    simulation.lightEnergy = Math.max(0, simulation.lightEnergy - LIGHT_CONFIG.drainRate * dt);
+    const ratio = simulation.lightEnergy / LIGHT_CONFIG.maxEnergy;
+
+    let flicker = 1;
+    if (simulation.lightEnergy <= LIGHT_CONFIG.lowThreshold) {
+      const lowFactor = 1 - simulation.lightEnergy / LIGHT_CONFIG.lowThreshold;
+      const jitter = (Math.random() - 0.5) * 0.28 * (0.4 + lowFactor);
+      const dropout = Math.random() < 0.04 * (0.3 + lowFactor) ? 0.65 : 1;
+      flicker = Math.max(0.55, Math.min(1.08, (1 + jitter) * dropout));
+    }
+
+    simulation.lightFlicker = flicker;
+    const baseRadius =
+      LIGHT_CONFIG.minRadius + (LIGHT_CONFIG.maxRadius - LIGHT_CONFIG.minRadius) * ratio;
+    simulation.lightRadius = baseRadius * flicker;
+  }
+
   function update(dt) {
     if (currentState !== GameState.PLAYING || simulation.paused) {
       return;
@@ -361,6 +393,7 @@
 
     simulation.elapsedTime += dt;
     updatePlayer(dt);
+    updateLight(dt);
   }
 
   function renderMap() {
@@ -457,11 +490,13 @@
 
     const px = player.x + offsetX;
     const py = player.y + offsetY;
-    const lightRadius = 110;
+    const lightRadius = Math.max(12, simulation.lightRadius);
+    const innerRadius = Math.min(lightRadius * 0.2, 20);
+    const centerAlpha = Math.max(0.75, Math.min(1, simulation.lightFlicker));
 
-    const playerLight = darknessCtx.createRadialGradient(px, py, 16, px, py, lightRadius);
-    playerLight.addColorStop(0, 'rgba(0, 0, 0, 1)');
-    playerLight.addColorStop(0.55, 'rgba(0, 0, 0, 0.85)');
+    const playerLight = darknessCtx.createRadialGradient(px, py, innerRadius, px, py, lightRadius);
+    playerLight.addColorStop(0, `rgba(0, 0, 0, ${centerAlpha})`);
+    playerLight.addColorStop(0.55, `rgba(0, 0, 0, ${0.8 * centerAlpha})`);
     playerLight.addColorStop(1, 'rgba(0, 0, 0, 0)');
 
     darknessCtx.fillStyle = playerLight;
