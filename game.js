@@ -118,6 +118,29 @@
     };
   }
 
+  const player = {
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    radius: 12,
+    speed: 180,
+    facing: 0,
+  };
+
+  function resetPlayerToStart() {
+    if (currentMap && currentMap.startPoint) {
+      player.x = currentMap.startPoint.x;
+      player.y = currentMap.startPoint.y;
+    } else {
+      player.x = canvas.width / 2;
+      player.y = canvas.height / 2;
+    }
+    player.vx = 0;
+    player.vy = 0;
+    player.facing = 0;
+  }
+
   let currentMap = null;
 
   function loadLevel(levelNumber) {
@@ -129,6 +152,7 @@
     }
     simulation.level = levelNumber;
     currentMap = parseMap(grid, TILE_SIZE);
+    resetPlayerToStart();
     return currentMap;
   }
 
@@ -237,12 +261,47 @@
     lastTimestamp = performance.now();
   }
 
+  function updatePlayer(dt) {
+    let moveX = 0;
+    let moveY = 0;
+
+    if (input.keys.w || input.keys.ArrowUp) moveY -= 1;
+    if (input.keys.s || input.keys.ArrowDown) moveY += 1;
+    if (input.keys.a || input.keys.ArrowLeft) moveX -= 1;
+    if (input.keys.d || input.keys.ArrowRight) moveX += 1;
+
+    if (moveX !== 0 || moveY !== 0) {
+      const length = Math.hypot(moveX, moveY);
+      moveX /= length;
+      moveY /= length;
+      player.facing = Math.atan2(moveY, moveX);
+    }
+
+    player.vx = moveX * player.speed;
+    player.vy = moveY * player.speed;
+
+    // Clamp velocity to prevent jitter
+    const speedSq = player.vx * player.vx + player.vy * player.vy;
+    const maxSpeedSq = player.speed * player.speed;
+    if (speedSq > maxSpeedSq) {
+      const scale = player.speed / Math.sqrt(speedSq);
+      player.vx *= scale;
+      player.vy *= scale;
+    }
+    if (Math.abs(player.vx) < 0.01) player.vx = 0;
+    if (Math.abs(player.vy) < 0.01) player.vy = 0;
+
+    player.x += player.vx * dt;
+    player.y += player.vy * dt;
+  }
+
   function update(dt) {
     if (currentState !== GameState.PLAYING || simulation.paused) {
       return;
     }
 
     simulation.elapsedTime += dt;
+    updatePlayer(dt);
   }
 
   function renderMap() {
@@ -287,6 +346,37 @@
       ctx.fillRect(g.x + 4, g.y + 4, g.width - 8, g.height - 8);
     }
 
+    renderPlayer();
+
+    ctx.restore();
+  }
+
+  function renderPlayer() {
+    ctx.save();
+    ctx.translate(player.x, player.y);
+    ctx.rotate(player.facing);
+
+    // Subtle light-radius silhouette glow
+    const glow = ctx.createRadialGradient(0, 0, player.radius * 0.3, 0, 0, player.radius * 2.4);
+    glow.addColorStop(0, 'rgba(210, 220, 240, 0.18)');
+    glow.addColorStop(1, 'rgba(210, 220, 240, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, player.radius * 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Minimal player silhouette
+    ctx.fillStyle = '#d8d4e2';
+    ctx.beginPath();
+    ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Directional indicator
+    ctx.fillStyle = '#14121b';
+    ctx.beginPath();
+    ctx.arc(player.radius * 0.45, 0, player.radius * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.restore();
   }
 
@@ -329,6 +419,7 @@
     reset: resetSimulation,
     loadLevel,
     getMap: () => currentMap,
+    player,
     input,
   });
 
