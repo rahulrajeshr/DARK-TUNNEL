@@ -658,6 +658,17 @@
   }
 
   canvas.addEventListener('click', handleCanvasClick);
+  canvas.addEventListener('mousemove', (e) => {
+    const pos = getCanvasCoords(e);
+    const hovering = uiButtons.some(
+      (btn) =>
+        pos.x >= btn.x &&
+        pos.x <= btn.x + btn.width &&
+        pos.y >= btn.y &&
+        pos.y <= btn.y + btn.height
+    );
+    canvas.style.cursor = hovering ? 'pointer' : 'default';
+  });
 
   function resetSimulation() {
     simulation.elapsedTime = 0;
