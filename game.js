@@ -283,21 +283,6 @@
 
   const VALID_STATES = new Set(Object.values(GameState));
 
-  const LIGHT_CONFIG = Object.freeze({
-    maxEnergy: 100,
-    drainRate: 2.2, // energy drained per second
-    minRadius: 30,
-    maxRadius: 135,
-    lowThreshold: 30,
-  });
-
-  const PULSE_CONFIG = Object.freeze({
-    cooldown: 1.5, // seconds between pulses
-    speed: 260, // expansion speed in px/s
-    maxRadius: 280,
-    ringWidth: 42, // thickness of the darkness cutout ring
-  });
-
   const simulation = {
     elapsedTime: 0,
     levelStartTime: 0,
