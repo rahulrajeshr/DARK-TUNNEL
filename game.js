@@ -196,6 +196,7 @@
       return null;
     }
     simulation.level = levelNumber;
+    simulation.exitRevealTimer = 0;
     currentMap = parseMap(grid, TILE_SIZE);
     resetPlayerToStart();
     loadHazardsForLevel(levelNumber);
@@ -227,6 +228,7 @@
     lightRadius: LIGHT_CONFIG.maxRadius,
     lightFlicker: 1,
     pulseCooldown: 0,
+    exitRevealTimer: 0,
   };
 
   const soundPulses = [];
@@ -568,7 +570,9 @@
   }
 
   function updateLight(dt) {
-    simulation.lightEnergy = Math.max(0, simulation.lightEnergy - LIGHT_CONFIG.drainRate * dt);
+    // Level 1 (guided starter stage) has a generous, slower light drain rate
+    const drainRate = simulation.level === 1 ? 1.1 : LIGHT_CONFIG.drainRate;
+    simulation.lightEnergy = Math.max(0, simulation.lightEnergy - drainRate * dt);
     const ratio = simulation.lightEnergy / LIGHT_CONFIG.maxEnergy;
 
     let flicker = 1;
@@ -668,6 +672,41 @@
     }
   }
 
+  function updateExitGate(dt) {
+    if (!currentMap || !currentMap.exitGate) {
+      return;
+    }
+
+    if (simulation.exitRevealTimer > 0) {
+      simulation.exitRevealTimer = Math.max(0, simulation.exitRevealTimer - dt);
+    }
+
+    const g = currentMap.exitGate;
+    const gx = g.x + g.width / 2;
+    const gy = g.y + g.height / 2;
+
+    // Glow faintly when player is close or pings near the exit gate
+    const distToPlayer = Math.hypot(player.x - gx, player.y - gy);
+    if (distToPlayer < 160) {
+      simulation.exitRevealTimer = Math.max(simulation.exitRevealTimer, 0.35);
+    }
+
+    for (const pulse of soundPulses) {
+      const distToPulse = Math.hypot(gx - pulse.x, gy - pulse.y);
+      if (Math.abs(distToPulse - pulse.radius) < PULSE_CONFIG.ringWidth * 0.85) {
+        simulation.exitRevealTimer = Math.max(simulation.exitRevealTimer, 1.8);
+      }
+    }
+
+    if (circleIntersectsRect(player.x, player.y, player.radius, g)) {
+      if (simulation.level < LEVEL_MAPS.length) {
+        setState(GameState.LEVEL_COMPLETE);
+      } else {
+        setState(GameState.WIN);
+      }
+    }
+  }
+
   function update(dt) {
     if (currentState !== GameState.PLAYING || simulation.paused) {
       return;
@@ -679,6 +718,7 @@
     updateLight(dt);
     updateSoundPulses(dt);
     updateHazards(dt);
+    updateExitGate(dt);
   }
 
   function renderMap() {
@@ -808,10 +848,38 @@
       darknessCtx.stroke();
     }
 
+    // Faintly reveal exit gate when player is close or pings near it
+    if (currentMap && currentMap.exitGate && simulation.exitRevealTimer > 0) {
+      const g = currentMap.exitGate;
+      const gx = g.x + g.width / 2 + offsetX;
+      const gy = g.y + g.height / 2 + offsetY;
+      const exitAlpha = Math.min(1, simulation.exitRevealTimer / 0.6);
+      const exitGlow = darknessCtx.createRadialGradient(gx, gy, 6, gx, gy, 68);
+      exitGlow.addColorStop(0, `rgba(0, 0, 0, ${0.85 * exitAlpha})`);
+      exitGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      darknessCtx.fillStyle = exitGlow;
+      darknessCtx.beginPath();
+      darknessCtx.arc(gx, gy, 68, 0, Math.PI * 2);
+      darknessCtx.fill();
+    }
+
     darknessCtx.restore();
 
     // Composite the darkness layer on top of the main scene
     ctx.drawImage(darknessCanvas, 0, 0);
+
+    // Subtle green glow on the exit gate when revealed
+    if (currentMap && currentMap.exitGate && simulation.exitRevealTimer > 0) {
+      const g = currentMap.exitGate;
+      const gx = g.x + g.width / 2 + offsetX;
+      const gy = g.y + g.height / 2 + offsetY;
+      const exitAlpha = Math.min(1, simulation.exitRevealTimer / 0.6);
+      ctx.save();
+      ctx.strokeStyle = `rgba(80, 220, 140, ${exitAlpha * 0.7})`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(g.x + offsetX + 4, g.y + offsetY + 4, g.width - 8, g.height - 8);
+      ctx.restore();
+    }
 
     // Draw crisp echolocation wave outlines on top for readability
     if (soundPulses.length > 0) {
@@ -864,6 +932,20 @@
       ctx.textAlign = 'right';
       ctx.textBaseline = 'top';
       ctx.fillText(audio.muted ? 'Sound: MUTED [M]' : 'Sound: ON [M]', canvas.width - 14, 12);
+
+      // Subtle guided cues on Level 1
+      if (simulation.level === 1 && simulation.elapsedTime < 18) {
+        const cueAlpha = Math.min(0.75, Math.max(0, (18 - simulation.elapsedTime) / 4));
+        ctx.fillStyle = `rgba(200, 196, 208, ${cueAlpha})`;
+        ctx.font = '14px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(
+          'WASD / Arrows: Move   •   SPACE: Sound Pulse   •   Reach the Green Exit',
+          canvas.width / 2,
+          canvas.height - 14
+        );
+      }
       return;
     }
 
