@@ -245,6 +245,7 @@
       return null;
     }
     simulation.level = levelNumber;
+    simulation.levelStartTime = simulation.elapsedTime;
     simulation.exitRevealTimer = 0;
     simulation.maxPulseCharges = levelNumber === 1 ? 6 : 4;
     simulation.pulseCharges = simulation.maxPulseCharges;
@@ -276,7 +277,9 @@
 
   const simulation = {
     elapsedTime: 0,
+    levelStartTime: 0,
     level: 1,
+    score: 0,
     paused: false,
     lightEnergy: LIGHT_CONFIG.maxEnergy,
     lightRadius: LIGHT_CONFIG.maxRadius,
@@ -515,6 +518,12 @@
   }
 
   function handleStateShortcut(key) {
+    if (key === 'r') {
+      resetSimulation();
+      setState(GameState.PLAYING);
+      return true;
+    }
+
     if (key !== 'Enter' && key !== 'Space') {
       return false;
     }
@@ -544,6 +553,13 @@
     }
 
     const key = normalizeKey(e);
+    if (key === 'r') {
+      e.preventDefault();
+      resetSimulation();
+      setState(GameState.PLAYING);
+      return;
+    }
+
     if (currentState !== GameState.PLAYING && handleStateShortcut(key)) {
       e.preventDefault();
       return;
@@ -571,9 +587,41 @@
   window.addEventListener('pointerdown', initAudio, { once: true });
   window.addEventListener('blur', clearInput);
 
+  const uiButtons = [];
+
+  function getCanvasCoords(e) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY,
+    };
+  }
+
+  function handleCanvasClick(e) {
+    initAudio();
+    const pos = getCanvasCoords(e);
+    for (const btn of uiButtons) {
+      if (
+        pos.x >= btn.x &&
+        pos.x <= btn.x + btn.width &&
+        pos.y >= btn.y &&
+        pos.y <= btn.y + btn.height
+      ) {
+        btn.onClick();
+        return;
+      }
+    }
+  }
+
+  canvas.addEventListener('click', handleCanvasClick);
+
   function resetSimulation() {
     simulation.elapsedTime = 0;
+    simulation.levelStartTime = 0;
     simulation.level = 1;
+    simulation.score = 0;
     simulation.paused = false;
     simulation.lightEnergy = LIGHT_CONFIG.maxEnergy;
     simulation.lightRadius = LIGHT_CONFIG.maxRadius;
@@ -847,6 +895,14 @@
     }
 
     if (circleIntersectsRect(player.x, player.y, player.radius, g)) {
+      // Award score for fast completion, unused resources, and clean run
+      const levelTime = simulation.elapsedTime - simulation.levelStartTime;
+      const speedBonus = Math.max(0, Math.round(500 - levelTime * 8));
+      const resourceBonus =
+        Math.round(simulation.lightEnergy * 3) + simulation.pulseCharges * 50;
+      const cleanBonus = 200;
+      simulation.score += speedBonus + resourceBonus + cleanBonus;
+
       if (simulation.level < LEVEL_MAPS.length) {
         setState(GameState.LEVEL_COMPLETE);
       } else {
@@ -1148,7 +1204,61 @@
     ctx.restore();
   }
 
+  function drawButton(label, x, y, width, height, onClick, accent = '#2e2a3d') {
+    uiButtons.push({ x, y, width, height, onClick });
+
+    ctx.save();
+    ctx.fillStyle = accent;
+    ctx.strokeStyle = '#5c5473';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(x, y, width, height);
+    ctx.strokeRect(x, y, width, height);
+
+    ctx.fillStyle = '#e6e2f0';
+    ctx.font = '600 15px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + width / 2, y + height / 2);
+    ctx.restore();
+  }
+
+  function renderOverlayScreen(title, subtitle, buttons) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 4, 7, 0.84)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+
+    ctx.fillStyle = '#e6e2f0';
+    ctx.font = '700 36px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, cx, cy - 68);
+
+    if (subtitle) {
+      ctx.fillStyle = '#a29bb3';
+      ctx.font = '18px system-ui, -apple-system, sans-serif';
+      ctx.fillText(subtitle, cx, cy - 22);
+    }
+
+    const btnW = 160;
+    const btnH = 42;
+    const gap = 18;
+    const totalW = buttons.length * btnW + (buttons.length - 1) * gap;
+    let startX = cx - totalW / 2;
+    const btnY = cy + 28;
+
+    for (const b of buttons) {
+      drawButton(b.label, startX, btnY, btnW, btnH, b.onClick, b.accent);
+      startX += btnW + gap;
+    }
+
+    ctx.restore();
+  }
+
   function render() {
+    uiButtons.length = 0;
     ctx.fillStyle = '#07070a';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -1163,6 +1273,18 @@
       ctx.textAlign = 'right';
       ctx.textBaseline = 'top';
       ctx.fillText(audio.muted ? 'Sound: MUTED [M]' : 'Sound: ON [M]', canvas.width - 14, 12);
+      ctx.fillStyle = 'rgba(220, 215, 230, 0.85)';
+      ctx.fillText(
+        `LVL ${simulation.level}  •  ${simulation.elapsedTime.toFixed(1)}s  •  SCORE ${simulation.score}`,
+        canvas.width - 14,
+        30
+      );
+
+      // Accessible Restart button during gameplay
+      drawButton('Restart [R]', canvas.width - 114, 52, 100, 26, () => {
+        resetSimulation();
+        setState(GameState.PLAYING);
+      });
 
       // Resource HUD (Light Battery & Sound Pulse Charges)
       ctx.textAlign = 'left';
@@ -1219,11 +1341,71 @@
       return;
     }
 
-    ctx.fillStyle = '#c8c4d0';
-    ctx.font = '600 28px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`STATE: ${currentState}`, canvas.width / 2, canvas.height / 2);
+    if (currentState === GameState.MENU) {
+      renderOverlayScreen(
+        'DARK TUNNEL',
+        'Navigate the darkness using limited light and echolocation.',
+        [
+          {
+            label: 'Start Game',
+            accent: '#2d5a43',
+            onClick: () => setState(GameState.PLAYING),
+          },
+        ]
+      );
+    } else if (currentState === GameState.LEVEL_COMPLETE) {
+      renderOverlayScreen(
+        `LEVEL ${simulation.level} COMPLETE`,
+        `Time: ${simulation.elapsedTime.toFixed(1)}s   •   Score: ${simulation.score}`,
+        [
+          {
+            label: 'Next Level',
+            accent: '#2d5a43',
+            onClick: () => {
+              loadLevel(simulation.level + 1);
+              setState(GameState.PLAYING);
+            },
+          },
+          {
+            label: 'Restart',
+            onClick: () => {
+              resetSimulation();
+              setState(GameState.PLAYING);
+            },
+          },
+        ]
+      );
+    } else if (currentState === GameState.WIN) {
+      renderOverlayScreen(
+        'YOU ESCAPED',
+        `Final Time: ${simulation.elapsedTime.toFixed(1)}s   •   Final Score: ${simulation.score}`,
+        [
+          {
+            label: 'Play Again',
+            accent: '#2d5a43',
+            onClick: () => {
+              resetSimulation();
+              setState(GameState.PLAYING);
+            },
+          },
+        ]
+      );
+    } else if (currentState === GameState.GAMEOVER) {
+      renderOverlayScreen(
+        'GAME OVER',
+        `Time: ${simulation.elapsedTime.toFixed(1)}s   •   Score: ${simulation.score}`,
+        [
+          {
+            label: 'Restart',
+            accent: '#5c2630',
+            onClick: () => {
+              resetSimulation();
+              setState(GameState.PLAYING);
+            },
+          },
+        ]
+      );
+    }
   }
 
   function gameLoop(timestamp) {
