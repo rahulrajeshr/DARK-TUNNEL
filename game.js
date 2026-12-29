@@ -76,6 +76,45 @@
 
   const LEVEL_MAPS = [LEVEL_1_MAP, LEVEL_2_MAP];
 
+  // Hazards per level (coordinates in tile units, converted to world px on load)
+  const LEVEL_HAZARDS = [
+    [
+      { col: 9, row: 1, radius: 13, type: 'patrol', vx: 55, vy: 0, minCol: 7, maxCol: 14 },
+      { col: 19, row: 7, radius: 13, type: 'static' },
+      { col: 11, row: 11, radius: 13, type: 'patrol', vx: 65, vy: 0, minCol: 10, maxCol: 19 },
+      { col: 27, row: 15, radius: 13, type: 'static' },
+    ],
+    [
+      { col: 6, row: 1, radius: 13, type: 'patrol', vx: 65, vy: 0, minCol: 5, maxCol: 14 },
+      { col: 19, row: 3, radius: 13, type: 'patrol', vx: 70, vy: 0, minCol: 18, maxCol: 27 },
+      { col: 11, row: 9, radius: 13, type: 'static' },
+      { col: 13, row: 11, radius: 13, type: 'patrol', vx: 75, vy: 0, minCol: 11, maxCol: 20 },
+      { col: 25, row: 15, radius: 13, type: 'static' },
+    ],
+  ];
+
+  const hazards = [];
+
+  function loadHazardsForLevel(levelNumber) {
+    hazards.length = 0;
+    const defs = LEVEL_HAZARDS[levelNumber - 1] || [];
+    for (const d of defs) {
+      hazards.push({
+        x: (d.col + 0.5) * TILE_SIZE,
+        y: (d.row + 0.5) * TILE_SIZE,
+        radius: d.radius || 13,
+        type: d.type || 'static',
+        vx: d.vx || 0,
+        vy: d.vy || 0,
+        minX: d.minCol !== undefined ? (d.minCol + 0.5) * TILE_SIZE : null,
+        maxX: d.maxCol !== undefined ? (d.maxCol + 0.5) * TILE_SIZE : null,
+        minY: d.minRow !== undefined ? (d.minRow + 0.5) * TILE_SIZE : null,
+        maxY: d.maxRow !== undefined ? (d.maxRow + 0.5) * TILE_SIZE : null,
+        revealTimer: 0,
+      });
+    }
+  }
+
   function parseMap(grid, tileSize = TILE_SIZE) {
     const rows = grid.length;
     const cols = rows > 0 ? grid[0].length : 0;
@@ -159,6 +198,7 @@
     simulation.level = levelNumber;
     currentMap = parseMap(grid, TILE_SIZE);
     resetPlayerToStart();
+    loadHazardsForLevel(levelNumber);
     return currentMap;
   }
 
@@ -579,6 +619,55 @@
     }
   }
 
+  function updateHazards(dt) {
+    for (const h of hazards) {
+      if (h.revealTimer > 0) {
+        h.revealTimer = Math.max(0, h.revealTimer - dt);
+      }
+
+      if (h.type === 'patrol') {
+        h.x += h.vx * dt;
+        h.y += h.vy * dt;
+
+        if (h.minX !== null && h.maxX !== null) {
+          if (h.x < h.minX) {
+            h.x = h.minX;
+            h.vx = Math.abs(h.vx);
+          } else if (h.x > h.maxX) {
+            h.x = h.maxX;
+            h.vx = -Math.abs(h.vx);
+          }
+        }
+        if (h.minY !== null && h.maxY !== null) {
+          if (h.y < h.minY) {
+            h.y = h.minY;
+            h.vy = Math.abs(h.vy);
+          } else if (h.y > h.maxY) {
+            h.y = h.maxY;
+            h.vy = -Math.abs(h.vy);
+          }
+        }
+      }
+
+      // Check if touched by any active sound pulse ring
+      for (const pulse of soundPulses) {
+        const dist = Math.hypot(h.x - pulse.x, h.y - pulse.y);
+        if (Math.abs(dist - pulse.radius) < PULSE_CONFIG.ringWidth * 0.75) {
+          h.revealTimer = Math.max(h.revealTimer, 1.35);
+        }
+      }
+
+      // Player vs hazard collision triggers GAMEOVER
+      const dx = player.x - h.x;
+      const dy = player.y - h.y;
+      const hitDist = player.radius + h.radius - 2;
+      if (dx * dx + dy * dy <= hitDist * hitDist) {
+        setState(GameState.GAMEOVER);
+        return;
+      }
+    }
+  }
+
   function update(dt) {
     if (currentState !== GameState.PLAYING || simulation.paused) {
       return;
@@ -589,6 +678,7 @@
     updateFootsteps(dt);
     updateLight(dt);
     updateSoundPulses(dt);
+    updateHazards(dt);
   }
 
   function renderMap() {
@@ -631,6 +721,14 @@
       const g = currentMap.exitGate;
       ctx.fillStyle = '#2d7a4f';
       ctx.fillRect(g.x + 4, g.y + 4, g.width - 8, g.height - 8);
+    }
+
+    // Draw hazards (drawn under the darkness mask; glint drawn on top when pinged)
+    for (const h of hazards) {
+      ctx.fillStyle = '#6b1824';
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, h.radius, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     renderPlayer();
@@ -729,6 +827,26 @@
       }
       ctx.restore();
     }
+
+    // Briefly reveal hazard silhouettes / red glints when hit by a sound pulse
+    ctx.save();
+    for (const h of hazards) {
+      if (h.revealTimer <= 0) {
+        continue;
+      }
+      const alpha = Math.min(1, h.revealTimer / 0.6);
+      const hx = h.x + offsetX;
+      const hy = h.y + offsetY;
+
+      ctx.strokeStyle = `rgba(255, 65, 85, ${alpha * 0.9})`;
+      ctx.fillStyle = `rgba(255, 45, 70, ${alpha * 0.25})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(hx, hy, h.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   function render() {
