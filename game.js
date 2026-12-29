@@ -261,6 +261,55 @@
     lastTimestamp = performance.now();
   }
 
+  function circleIntersectsRect(cx, cy, radius, rect) {
+    const closestX = Math.max(rect.x, Math.min(cx, rect.x + rect.width));
+    const closestY = Math.max(rect.y, Math.min(cy, rect.y + rect.height));
+    const dx = cx - closestX;
+    const dy = cy - closestY;
+    return dx * dx + dy * dy < radius * radius;
+  }
+
+  function resolveWallCollisions(axis) {
+    if (!currentMap) {
+      return;
+    }
+
+    const r = player.radius;
+    for (const wall of currentMap.walls) {
+      if (!circleIntersectsRect(player.x, player.y, r, wall)) {
+        continue;
+      }
+
+      if (axis === 'x') {
+        if (player.vx > 0) {
+          player.x = wall.x - r;
+        } else if (player.vx < 0) {
+          player.x = wall.x + wall.width + r;
+        } else {
+          const wallCenterX = wall.x + wall.width / 2;
+          player.x = player.x < wallCenterX ? wall.x - r : wall.x + wall.width + r;
+        }
+        player.vx = 0;
+      } else if (axis === 'y') {
+        if (player.vy > 0) {
+          player.y = wall.y - r;
+        } else if (player.vy < 0) {
+          player.y = wall.y + wall.height + r;
+        } else {
+          const wallCenterY = wall.y + wall.height / 2;
+          player.y = player.y < wallCenterY ? wall.y - r : wall.y + wall.height + r;
+        }
+        player.vy = 0;
+      }
+    }
+
+    // Clamp player within map/canvas bounds
+    const maxX = (currentMap ? currentMap.width : canvas.width) - r;
+    const maxY = (currentMap ? currentMap.height : canvas.height) - r;
+    player.x = Math.max(r, Math.min(player.x, maxX));
+    player.y = Math.max(r, Math.min(player.y, maxY));
+  }
+
   function updatePlayer(dt) {
     let moveX = 0;
     let moveY = 0;
@@ -291,8 +340,12 @@
     if (Math.abs(player.vx) < 0.01) player.vx = 0;
     if (Math.abs(player.vy) < 0.01) player.vy = 0;
 
+    // Resolve X and Y axes separately so the player slides cleanly along walls
     player.x += player.vx * dt;
+    resolveWallCollisions('x');
+
     player.y += player.vy * dt;
+    resolveWallCollisions('y');
   }
 
   function update(dt) {
