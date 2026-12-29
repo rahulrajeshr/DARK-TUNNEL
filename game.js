@@ -21,6 +21,117 @@
     GAMEOVER: 'GAMEOVER',
   });
 
+  const TILE_SIZE = 40;
+
+  // Legend: '#' = Wall, '.' = Floor corridor, 'S' = Start point, 'G' = Exit gate
+  const LEVEL_1_MAP = [
+    '################################',
+    '#S....#..........#.............#',
+    '###.#.#.########.#.###########.#',
+    '#...#...#......#.#.#.........#.#',
+    '#.#######.####.#.#.#.#######.#.#',
+    '#.#.......#..#...#...#.....#.#.#',
+    '#.#.#######..#########.#.#.#.#.#',
+    '#.#.#......#...........#.#.#...#',
+    '#.#.#.####.#############.#.###.#',
+    '#...#....#.............#.#...#.#',
+    '########.#############.#.###.#.#',
+    '#........#...........#.#...#.#.#',
+    '#.########.#########.#.###.#.#.#',
+    '#.#........#.......#.#...#.#...#',
+    '#.#.########.#####.#.###.#.###.#',
+    '#.#..........#...#.#.....#...#.#',
+    '#.############.#.#.#########.#.#',
+    '#..............#.............#G#',
+    '################################',
+  ];
+
+  const LEVEL_2_MAP = [
+    '################################',
+    '#S..#...........#..............#',
+    '#.#.#.#########.#.############.#',
+    '#.#...#.......#.#.#..........#.#',
+    '#.#####.#####.#.#.#.########.#.#',
+    '#.....#.#...#.#...#.#......#.#.#',
+    '#####.#.#.#.#.#####.#.####.#.#.#',
+    '#...#.#...#.#.......#.#..#.#...#',
+    '#.#.#.#####.#########.#..#.###.#',
+    '#.#.#.....#...........#..#...#.#',
+    '#.#.#####.#############.####.#.#',
+    '#.#.....#.#...........#......#.#',
+    '#.#####.#.#.#########.#.######.#',
+    '#.....#.#.#.#.......#.#.#......#',
+    '#####.#.#.#.#.#####.#.#.#.######',
+    '#.....#...#...#...#.#...#......#',
+    '#.#############.#.#.##########.#',
+    '#...............#.............G#',
+    '################################',
+  ];
+
+  const LEVEL_MAPS = [LEVEL_1_MAP, LEVEL_2_MAP];
+
+  function parseMap(grid, tileSize = TILE_SIZE) {
+    const rows = grid.length;
+    const cols = rows > 0 ? grid[0].length : 0;
+    const walls = [];
+    const walkableZones = [];
+    let startPoint = null;
+    let exitGate = null;
+
+    for (let row = 0; row < rows; row++) {
+      const line = grid[row];
+      for (let col = 0; col < cols; col++) {
+        const ch = line[col];
+        const x = col * tileSize;
+        const y = row * tileSize;
+        const rect = { x, y, width: tileSize, height: tileSize, row, col };
+
+        if (ch === '#') {
+          walls.push(rect);
+        } else {
+          walkableZones.push(rect);
+          if (ch === 'S') {
+            startPoint = {
+              x: x + tileSize / 2,
+              y: y + tileSize / 2,
+              row,
+              col,
+            };
+          } else if (ch === 'G') {
+            exitGate = rect;
+          }
+        }
+      }
+    }
+
+    return {
+      grid,
+      rows,
+      cols,
+      tileSize,
+      width: cols * tileSize,
+      height: rows * tileSize,
+      walls,
+      walkableZones,
+      startPoint,
+      exitGate,
+    };
+  }
+
+  let currentMap = null;
+
+  function loadLevel(levelNumber) {
+    const index = levelNumber - 1;
+    const grid = LEVEL_MAPS[index];
+    if (!grid) {
+      console.warn(`Level ${levelNumber} map not found.`);
+      return null;
+    }
+    simulation.level = levelNumber;
+    currentMap = parseMap(grid, TILE_SIZE);
+    return currentMap;
+  }
+
   const VALID_STATES = new Set(Object.values(GameState));
 
   const simulation = {
@@ -29,10 +140,69 @@
     paused: false,
   };
 
+  const PREVENT_SCROLL_KEYS = new Set([
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+    ' ',
+    'Spacebar',
+  ]);
+
+  const input = {
+    keys: Object.create(null),
+    actions: {
+      soundPulse: false,
+      interact: false,
+    },
+  };
+
+  function clearInput() {
+    for (const key in input.keys) {
+      delete input.keys[key];
+    }
+    input.actions.soundPulse = false;
+    input.actions.interact = false;
+  }
+
+  function normalizeKey(e) {
+    if (e.code === 'Space' || e.key === ' ') {
+      return 'Space';
+    }
+    return e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  }
+
+  function handleKeyDown(e) {
+    if (currentState === GameState.PLAYING && PREVENT_SCROLL_KEYS.has(e.key)) {
+      e.preventDefault();
+    }
+
+    const key = normalizeKey(e);
+    if (!input.keys[key]) {
+      if (key === 'Space') {
+        input.actions.soundPulse = true;
+      } else if (key === 'e') {
+        input.actions.interact = true;
+      }
+    }
+    input.keys[key] = true;
+  }
+
+  function handleKeyUp(e) {
+    const key = normalizeKey(e);
+    input.keys[key] = false;
+  }
+
+  window.addEventListener('keydown', handleKeyDown, { passive: false });
+  window.addEventListener('keyup', handleKeyUp);
+  window.addEventListener('blur', clearInput);
+
   function resetSimulation() {
     simulation.elapsedTime = 0;
     simulation.level = 1;
     simulation.paused = false;
+    clearInput();
+    loadLevel(1);
   }
 
   let currentState = GameState.MENU;
@@ -60,6 +230,7 @@
     } else {
       // LEVEL_COMPLETE, WIN, GAMEOVER pause active simulation updates
       simulation.paused = true;
+      clearInput();
     }
 
     currentState = nextState;
@@ -74,25 +245,65 @@
     simulation.elapsedTime += dt;
   }
 
+  function renderMap() {
+    if (!currentMap) {
+      return;
+    }
+
+    // Center the grid within the 1280x720 canvas
+    const offsetX = Math.floor((canvas.width - currentMap.width) / 2);
+    const offsetY = Math.floor((canvas.height - currentMap.height) / 2);
+
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+
+    // Draw walkable floor corridors
+    ctx.fillStyle = '#111018';
+    for (const zone of currentMap.walkableZones) {
+      ctx.fillRect(zone.x, zone.y, zone.width, zone.height);
+    }
+
+    // Draw tunnel walls
+    ctx.fillStyle = '#1f1c2b';
+    ctx.strokeStyle = '#2b273b';
+    ctx.lineWidth = 1;
+    for (const wall of currentMap.walls) {
+      ctx.fillRect(wall.x, wall.y, wall.width, wall.height);
+      ctx.strokeRect(wall.x + 0.5, wall.y + 0.5, wall.width - 1, wall.height - 1);
+    }
+
+    // Draw start point marker
+    if (currentMap.startPoint) {
+      ctx.fillStyle = '#3a6b8c';
+      ctx.beginPath();
+      ctx.arc(currentMap.startPoint.x, currentMap.startPoint.y, currentMap.tileSize * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Draw exit gate
+    if (currentMap.exitGate) {
+      const g = currentMap.exitGate;
+      ctx.fillStyle = '#2d7a4f';
+      ctx.fillRect(g.x + 4, g.y + 4, g.width - 8, g.height - 8);
+    }
+
+    ctx.restore();
+  }
+
   function render() {
     ctx.fillStyle = '#07070a';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    if (currentState === GameState.PLAYING) {
+      renderMap();
+      return;
+    }
 
     ctx.fillStyle = '#c8c4d0';
     ctx.font = '600 28px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(`STATE: ${currentState}`, canvas.width / 2, canvas.height / 2);
-
-    if (currentState === GameState.PLAYING) {
-      ctx.fillStyle = '#7e788a';
-      ctx.font = '16px system-ui, -apple-system, sans-serif';
-      ctx.fillText(
-        `Time: ${simulation.elapsedTime.toFixed(2)}s`,
-        canvas.width / 2,
-        canvas.height / 2 + 40
-      );
-    }
   }
 
   function gameLoop(timestamp) {
@@ -116,7 +327,11 @@
     getState: () => currentState,
     setState,
     reset: resetSimulation,
+    loadLevel,
+    getMap: () => currentMap,
+    input,
   });
 
+  loadLevel(1);
   rafId = requestAnimationFrame(gameLoop);
 })();
