@@ -240,8 +240,8 @@
     y: 0,
     vx: 0,
     vy: 0,
-    radius: 12,
-    speed: 180,
+    radius: CONFIG.playerRadius,
+    speed: CONFIG.playerSpeed,
     facing: 0,
   };
 
@@ -800,7 +800,8 @@
 
   function updateLight(dt) {
     // Level 1 (guided starter stage) has a generous, slower light drain rate
-    const drainRate = simulation.level === 1 ? 1.1 : LIGHT_CONFIG.drainRate;
+    const drainRate =
+      simulation.level === 1 ? LIGHT_CONFIG.starterDrainRate : LIGHT_CONFIG.drainRate;
     simulation.lightEnergy = Math.max(0, simulation.lightEnergy - drainRate * dt);
     const ratio = simulation.lightEnergy / LIGHT_CONFIG.maxEnergy;
 
@@ -964,7 +965,7 @@
     }
     input.actions.interact = false;
 
-    const interactRange = 46;
+    const interactRange = CONFIG.interactRange;
     for (const sw of switches) {
       const dist = Math.hypot(player.x - sw.x, player.y - sw.y);
       if (dist <= interactRange) {
