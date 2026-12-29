@@ -27,7 +27,30 @@
     GAMEOVER: 'GAMEOVER',
   });
 
-  const TILE_SIZE = 40;
+  const CONFIG = Object.freeze({
+    tileSize: 40,
+    playerRadius: 12,
+    playerSpeed: 180,
+    interactRange: 46,
+    light: {
+      maxEnergy: 100,
+      drainRate: 2.2,
+      starterDrainRate: 1.1,
+      minRadius: 30,
+      maxRadius: 135,
+      lowThreshold: 30,
+    },
+    pulse: {
+      cooldown: 1.5,
+      speed: 260,
+      maxRadius: 280,
+      ringWidth: 42,
+    },
+  });
+
+  const LIGHT_CONFIG = CONFIG.light;
+  const PULSE_CONFIG = CONFIG.pulse;
+  const TILE_SIZE = CONFIG.tileSize;
 
   // Legend: '#' = Wall, '.' = Floor corridor, 'S' = Start point, 'G' = Exit gate
   const LEVEL_1_MAP = [
