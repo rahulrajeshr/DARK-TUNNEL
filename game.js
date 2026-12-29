@@ -172,6 +172,13 @@
     lowThreshold: 30,
   });
 
+  const PULSE_CONFIG = Object.freeze({
+    cooldown: 1.5, // seconds between pulses
+    speed: 260, // expansion speed in px/s
+    maxRadius: 280,
+    ringWidth: 42, // thickness of the darkness cutout ring
+  });
+
   const simulation = {
     elapsedTime: 0,
     level: 1,
@@ -179,7 +186,10 @@
     lightEnergy: LIGHT_CONFIG.maxEnergy,
     lightRadius: LIGHT_CONFIG.maxRadius,
     lightFlicker: 1,
+    pulseCooldown: 0,
   };
+
+  const soundPulses = [];
 
   const PREVENT_SCROLL_KEYS = new Set([
     'ArrowUp',
@@ -245,6 +255,8 @@
     simulation.lightEnergy = LIGHT_CONFIG.maxEnergy;
     simulation.lightRadius = LIGHT_CONFIG.maxRadius;
     simulation.lightFlicker = 1;
+    simulation.pulseCooldown = 0;
+    soundPulses.length = 0;
     clearInput();
     loadLevel(1);
   }
@@ -386,6 +398,39 @@
     simulation.lightRadius = baseRadius * flicker;
   }
 
+  function emitSoundPulse() {
+    soundPulses.push({
+      x: player.x,
+      y: player.y,
+      radius: 10,
+      maxRadius: PULSE_CONFIG.maxRadius,
+      alpha: 1,
+    });
+    simulation.pulseCooldown = PULSE_CONFIG.cooldown;
+  }
+
+  function updateSoundPulses(dt) {
+    if (simulation.pulseCooldown > 0) {
+      simulation.pulseCooldown = Math.max(0, simulation.pulseCooldown - dt);
+    }
+
+    if (input.actions.soundPulse) {
+      input.actions.soundPulse = false;
+      if (simulation.pulseCooldown <= 0) {
+        emitSoundPulse();
+      }
+    }
+
+    for (let i = soundPulses.length - 1; i >= 0; i--) {
+      const pulse = soundPulses[i];
+      pulse.radius += PULSE_CONFIG.speed * dt;
+      pulse.alpha = Math.max(0, 1 - pulse.radius / pulse.maxRadius);
+      if (pulse.radius >= pulse.maxRadius) {
+        soundPulses.splice(i, 1);
+      }
+    }
+  }
+
   function update(dt) {
     if (currentState !== GameState.PLAYING || simulation.paused) {
       return;
@@ -394,6 +439,7 @@
     simulation.elapsedTime += dt;
     updatePlayer(dt);
     updateLight(dt);
+    updateSoundPulses(dt);
   }
 
   function renderMap() {
@@ -504,10 +550,36 @@
     darknessCtx.arc(px, py, lightRadius, 0, Math.PI * 2);
     darknessCtx.fill();
 
+    // Punch expanding echolocation rings out of the darkness mask
+    for (const pulse of soundPulses) {
+      const sx = pulse.x + offsetX;
+      const sy = pulse.y + offsetY;
+      darknessCtx.strokeStyle = `rgba(0, 0, 0, ${pulse.alpha * 0.9})`;
+      darknessCtx.lineWidth = PULSE_CONFIG.ringWidth;
+      darknessCtx.beginPath();
+      darknessCtx.arc(sx, sy, pulse.radius, 0, Math.PI * 2);
+      darknessCtx.stroke();
+    }
+
     darknessCtx.restore();
 
     // Composite the darkness layer on top of the main scene
     ctx.drawImage(darknessCanvas, 0, 0);
+
+    // Draw crisp echolocation wave outlines on top for readability
+    if (soundPulses.length > 0) {
+      ctx.save();
+      for (const pulse of soundPulses) {
+        const sx = pulse.x + offsetX;
+        const sy = pulse.y + offsetY;
+        ctx.strokeStyle = `rgba(140, 210, 255, ${pulse.alpha * 0.65})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(sx, sy, pulse.radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   function render() {
