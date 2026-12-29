@@ -94,6 +94,55 @@
   ];
 
   const hazards = [];
+  const switches = [];
+  const doors = [];
+
+  const LEVEL_SWITCHES = [
+    [
+      {
+        id: 'sw1',
+        col: 3,
+        row: 7,
+        doorCol: 29,
+        doorRow: 15,
+      },
+    ],
+    [
+      {
+        id: 'sw2',
+        col: 13,
+        row: 7,
+        doorCol: 30,
+        doorRow: 15,
+      },
+    ],
+  ];
+
+  function loadSwitchesForLevel(levelNumber) {
+    switches.length = 0;
+    doors.length = 0;
+    const defs = LEVEL_SWITCHES[levelNumber - 1] || [];
+    for (const d of defs) {
+      const sw = {
+        id: d.id,
+        x: (d.col + 0.5) * TILE_SIZE,
+        y: (d.row + 0.5) * TILE_SIZE,
+        radius: 10,
+        active: false,
+      };
+      const door = {
+        id: `door_${d.id}`,
+        x: d.doorCol * TILE_SIZE,
+        y: d.doorRow * TILE_SIZE,
+        width: TILE_SIZE,
+        height: TILE_SIZE,
+        locked: true,
+      };
+      sw.door = door;
+      switches.push(sw);
+      doors.push(door);
+    }
+  }
 
   function loadHazardsForLevel(levelNumber) {
     hazards.length = 0;
@@ -200,6 +249,7 @@
     currentMap = parseMap(grid, TILE_SIZE);
     resetPlayerToStart();
     loadHazardsForLevel(levelNumber);
+    loadSwitchesForLevel(levelNumber);
     return currentMap;
   }
 
@@ -364,6 +414,29 @@
     }
   }
 
+  function playSwitchClick() {
+    if (!audio.initialized || !audio.ctx || !audio.masterGain || audio.muted) {
+      return;
+    }
+
+    const now = audio.ctx.currentTime;
+    const osc = audio.ctx.createOscillator();
+    const gain = audio.ctx.createGain();
+
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(920, now);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.045);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+
+    osc.connect(gain);
+    gain.connect(audio.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
   function playFootstep() {
     if (!audio.initialized || !audio.ctx || !audio.masterGain || audio.muted) {
       return;
@@ -496,7 +569,8 @@
     }
 
     const r = player.radius;
-    for (const wall of currentMap.walls) {
+    const obstacles = currentMap.walls.concat(doors.filter((d) => d.locked));
+    for (const wall of obstacles) {
       if (!circleIntersectsRect(player.x, player.y, r, wall)) {
         continue;
       }
@@ -707,6 +781,26 @@
     }
   }
 
+  function updateSwitches() {
+    if (!input.actions.interact) {
+      return;
+    }
+    input.actions.interact = false;
+
+    const interactRange = 46;
+    for (const sw of switches) {
+      const dist = Math.hypot(player.x - sw.x, player.y - sw.y);
+      if (dist <= interactRange) {
+        sw.active = !sw.active;
+        if (sw.door) {
+          sw.door.locked = !sw.active;
+        }
+        playSwitchClick();
+        break;
+      }
+    }
+  }
+
   function update(dt) {
     if (currentState !== GameState.PLAYING || simulation.paused) {
       return;
@@ -717,6 +811,7 @@
     updateFootsteps(dt);
     updateLight(dt);
     updateSoundPulses(dt);
+    updateSwitches();
     updateHazards(dt);
     updateExitGate(dt);
   }
@@ -761,6 +856,32 @@
       const g = currentMap.exitGate;
       ctx.fillStyle = '#2d7a4f';
       ctx.fillRect(g.x + 4, g.y + 4, g.width - 8, g.height - 8);
+    }
+
+    // Draw linked doors / barriers
+    for (const door of doors) {
+      if (door.locked) {
+        ctx.fillStyle = '#4c262b';
+        ctx.fillRect(door.x + 2, door.y + 2, door.width - 4, door.height - 4);
+        ctx.strokeStyle = '#a84452';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(door.x + 3, door.y + 3, door.width - 6, door.height - 6);
+      } else {
+        ctx.strokeStyle = 'rgba(80, 200, 140, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(door.x + 4, door.y + 4, door.width - 8, door.height - 8);
+      }
+    }
+
+    // Draw interactive switches
+    for (const sw of switches) {
+      ctx.fillStyle = sw.active ? '#45c486' : '#d49a35';
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#14121b';
+      ctx.lineWidth = 2;
+      ctx.stroke();
     }
 
     // Draw hazards (drawn under the darkness mask; glint drawn on top when pinged)
@@ -932,6 +1053,22 @@
       ctx.textAlign = 'right';
       ctx.textBaseline = 'top';
       ctx.fillText(audio.muted ? 'Sound: MUTED [M]' : 'Sound: ON [M]', canvas.width - 14, 12);
+
+      // Subtle switch interaction prompt when player is in range
+      for (const sw of switches) {
+        if (Math.hypot(player.x - sw.x, player.y - sw.y) <= 46) {
+          ctx.fillStyle = 'rgba(235, 230, 240, 0.85)';
+          ctx.font = '13px system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(
+            sw.active ? '[E] Close Door' : '[E] Open Door',
+            sw.x + offsetX,
+            sw.y + offsetY - 18
+          );
+          break;
+        }
+      }
 
       // Subtle guided cues on Level 1
       if (simulation.level === 1 && simulation.elapsedTime < 18) {
