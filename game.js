@@ -514,6 +514,28 @@
     }
   }
 
+  function handleStateShortcut(key) {
+    if (key !== 'Enter' && key !== 'Space') {
+      return false;
+    }
+
+    if (currentState === GameState.MENU) {
+      setState(GameState.PLAYING);
+      return true;
+    }
+    if (currentState === GameState.LEVEL_COMPLETE) {
+      loadLevel(simulation.level + 1);
+      setState(GameState.PLAYING);
+      return true;
+    }
+    if (currentState === GameState.GAMEOVER || currentState === GameState.WIN) {
+      resetSimulation();
+      setState(GameState.PLAYING);
+      return true;
+    }
+    return false;
+  }
+
   function handleKeyDown(e) {
     initAudio();
 
@@ -522,6 +544,11 @@
     }
 
     const key = normalizeKey(e);
+    if (currentState !== GameState.PLAYING && handleStateShortcut(key)) {
+      e.preventDefault();
+      return;
+    }
+
     if (!input.keys[key]) {
       if (key === 'Space') {
         input.actions.soundPulse = true;
