@@ -13,6 +13,12 @@
     return;
   }
 
+  // Offscreen canvas for the darkness overlay mask
+  const darknessCanvas = document.createElement('canvas');
+  darknessCanvas.width = canvas.width;
+  darknessCanvas.height = canvas.height;
+  const darknessCtx = darknessCanvas.getContext('2d');
+
   const GameState = Object.freeze({
     MENU: 'MENU',
     PLAYING: 'PLAYING',
@@ -433,12 +439,51 @@
     ctx.restore();
   }
 
+  function renderDarknessOverlay(offsetX, offsetY) {
+    if (!darknessCtx) {
+      return;
+    }
+
+    darknessCtx.save();
+    darknessCtx.globalCompositeOperation = 'source-over';
+    darknessCtx.clearRect(0, 0, darknessCanvas.width, darknessCanvas.height);
+
+    // Fill with solid near-black darkness to simulate the tunnel
+    darknessCtx.fillStyle = 'rgba(2, 2, 5, 0.97)';
+    darknessCtx.fillRect(0, 0, darknessCanvas.width, darknessCanvas.height);
+
+    // Punch visibility holes out of the darkness mask
+    darknessCtx.globalCompositeOperation = 'destination-out';
+
+    const px = player.x + offsetX;
+    const py = player.y + offsetY;
+    const lightRadius = 110;
+
+    const playerLight = darknessCtx.createRadialGradient(px, py, 16, px, py, lightRadius);
+    playerLight.addColorStop(0, 'rgba(0, 0, 0, 1)');
+    playerLight.addColorStop(0.55, 'rgba(0, 0, 0, 0.85)');
+    playerLight.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+    darknessCtx.fillStyle = playerLight;
+    darknessCtx.beginPath();
+    darknessCtx.arc(px, py, lightRadius, 0, Math.PI * 2);
+    darknessCtx.fill();
+
+    darknessCtx.restore();
+
+    // Composite the darkness layer on top of the main scene
+    ctx.drawImage(darknessCanvas, 0, 0);
+  }
+
   function render() {
     ctx.fillStyle = '#07070a';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     if (currentState === GameState.PLAYING) {
+      const offsetX = currentMap ? Math.floor((canvas.width - currentMap.width) / 2) : 0;
+      const offsetY = currentMap ? Math.floor((canvas.height - currentMap.height) / 2) : 0;
       renderMap();
+      renderDarknessOverlay(offsetX, offsetY);
       return;
     }
 
