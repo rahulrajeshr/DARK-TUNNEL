@@ -289,7 +289,26 @@
     maxPulseCharges: 6,
     emptyPulseFeedbackTimer: 0,
     exitRevealTimer: 0,
+    shakeTime: 0,
+    shakeDuration: 0,
+    shakeIntensity: 0,
+    transitionAlpha: 0,
   };
+
+  const dustParticles = Array.from({ length: 28 }, () => ({
+    angle: Math.random() * Math.PI * 2,
+    dist: Math.random(),
+    speed: 0.15 + Math.random() * 0.35,
+    drift: (Math.random() - 0.5) * 0.4,
+    size: 0.8 + Math.random() * 1.4,
+    alpha: 0.15 + Math.random() * 0.3,
+  }));
+
+  function triggerCameraShake(intensity, duration) {
+    simulation.shakeIntensity = Math.max(simulation.shakeIntensity, intensity);
+    simulation.shakeDuration = Math.max(simulation.shakeDuration, duration);
+    simulation.shakeTime = simulation.shakeDuration;
+  }
 
   const soundPulses = [];
   const collectibles = [];
@@ -664,6 +683,7 @@
     }
 
     currentState = nextState;
+    simulation.transitionAlpha = 0.7;
     lastTimestamp = performance.now();
   }
 
@@ -789,6 +809,7 @@
       alpha: 1,
     });
     simulation.pulseCooldown = PULSE_CONFIG.cooldown;
+    triggerCameraShake(2.5, 0.14);
     playEchoPing();
   }
 
@@ -812,7 +833,9 @@
     for (let i = soundPulses.length - 1; i >= 0; i--) {
       const pulse = soundPulses[i];
       pulse.radius += PULSE_CONFIG.speed * dt;
-      pulse.alpha = Math.max(0, 1 - pulse.radius / pulse.maxRadius);
+      const progress = Math.min(1, pulse.radius / pulse.maxRadius);
+      // Smooth quadratic fade-out as the ring expands
+      pulse.alpha = Math.pow(1 - progress, 1.6);
       if (pulse.radius >= pulse.maxRadius) {
         soundPulses.splice(i, 1);
       }
@@ -862,6 +885,7 @@
       const dy = player.y - h.y;
       const hitDist = player.radius + h.radius - 2;
       if (dx * dx + dy * dy <= hitDist * hitDist) {
+        triggerCameraShake(8, 0.35);
         setState(GameState.GAMEOVER);
         return;
       }
@@ -925,6 +949,7 @@
         if (sw.door) {
           sw.door.locked = !sw.active;
         }
+        triggerCameraShake(3.2, 0.16);
         playSwitchClick();
         break;
       }
@@ -952,7 +977,32 @@
     }
   }
 
+  function updateAtmosphere(dt) {
+    if (simulation.shakeTime > 0) {
+      simulation.shakeTime = Math.max(0, simulation.shakeTime - dt);
+      if (simulation.shakeTime === 0) {
+        simulation.shakeIntensity = 0;
+        simulation.shakeDuration = 0;
+      }
+    }
+
+    if (simulation.transitionAlpha > 0) {
+      simulation.transitionAlpha = Math.max(0, simulation.transitionAlpha - dt * 1.8);
+    }
+
+    for (const p of dustParticles) {
+      p.angle += p.drift * dt;
+      p.dist += p.speed * 0.12 * dt;
+      if (p.dist > 1) {
+        p.dist = 0.05;
+        p.angle = Math.random() * Math.PI * 2;
+      }
+    }
+  }
+
   function update(dt) {
+    updateAtmosphere(dt);
+
     if (currentState !== GameState.PLAYING || simulation.paused) {
       return;
     }
@@ -1263,10 +1313,36 @@
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     if (currentState === GameState.PLAYING) {
-      const offsetX = currentMap ? Math.floor((canvas.width - currentMap.width) / 2) : 0;
-      const offsetY = currentMap ? Math.floor((canvas.height - currentMap.height) / 2) : 0;
+      let shakeX = 0;
+      let shakeY = 0;
+      if (simulation.shakeTime > 0 && simulation.shakeDuration > 0) {
+        const mag = simulation.shakeIntensity * (simulation.shakeTime / simulation.shakeDuration);
+        shakeX = (Math.random() - 0.5) * 2 * mag;
+        shakeY = (Math.random() - 0.5) * 2 * mag;
+      }
+
+      const offsetX = (currentMap ? Math.floor((canvas.width - currentMap.width) / 2) : 0) + shakeX;
+      const offsetY = (currentMap ? Math.floor((canvas.height - currentMap.height) / 2) : 0) + shakeY;
+
+      ctx.save();
+      ctx.translate(shakeX, shakeY);
       renderMap();
       renderDarknessOverlay(offsetX, offsetY);
+
+      // Faint dust particles floating inside the player's light radius
+      const px = player.x + offsetX;
+      const py = player.y + offsetY;
+      for (const p of dustParticles) {
+        const r = p.dist * simulation.lightRadius * 0.9;
+        const dx = px + Math.cos(p.angle) * r;
+        const dy = py + Math.sin(p.angle) * r;
+        const fade = (1 - p.dist) * p.alpha;
+        ctx.fillStyle = `rgba(215, 210, 225, ${fade})`;
+        ctx.beginPath();
+        ctx.arc(dx, dy, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
 
       ctx.fillStyle = 'rgba(200, 196, 208, 0.6)';
       ctx.font = '13px system-ui, -apple-system, sans-serif';
@@ -1337,6 +1413,11 @@
           canvas.width / 2,
           canvas.height - 14
         );
+      }
+
+      if (simulation.transitionAlpha > 0) {
+        ctx.fillStyle = `rgba(4, 4, 7, ${simulation.transitionAlpha})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
       }
       return;
     }
