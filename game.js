@@ -28,7 +28,7 @@
   });
 
   const CONFIG = Object.freeze({
-    tileSize: 40,
+    tileSize: 36,
     playerRadius: 12,
     playerSpeed: 180,
     interactRange: 46,
